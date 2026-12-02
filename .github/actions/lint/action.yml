@@ -6,6 +6,22 @@ inputs:
     description: "Package manager to use. One of 'auto', 'yarn', or 'npm'."
     required: false
     default: "auto"
+  token:
+    description: "A GitHub token, for Composer. Only used when the setup action has not run first."
+    required: false
+    default: ${{ github.token }}
+  php-version:
+    description: "PHP version to install on the runner. Only used when the setup action has not run first."
+    required: false
+    default: "8.4"
+  text-domain:
+    description: "The project's text domain, for the shared configs. Required when the setup action has not run first."
+    required: false
+    default: ""
+  build:
+    description: "Also build all workspaces, in parallel with the linters, so a change that breaks the build fails the check."
+    required: false
+    default: "false"
 
 runs:
   using: "composite"
@@ -35,6 +51,129 @@ runs:
         esac
         echo "manager=$resolved" >> "$GITHUB_OUTPUT"
 
+    # Without a prior setup run, install only what linting needs, from caches; install scripts run only for a build.
+    - name: Check for an existing setup
+      id: state
+      shell: bash
+      env:
+        PM: ${{ steps.pm.outputs.manager }}
+      run: |
+        if [ -d node_modules ]; then
+          echo "node=present" >> "$GITHUB_OUTPUT"
+        fi
+        if [ -x vendor/bin/phpcs ]; then
+          echo "php=present" >> "$GITHUB_OUTPUT"
+        fi
+        # A path repository's lock entry doesn't change when its files do, so the vendor cache would go stale.
+        if [ -f composer.lock ] && ! grep -qE '"type"[[:space:]]*:[[:space:]]*"path"' composer.json; then
+          echo "composer-lock=present" >> "$GITHUB_OUTPUT"
+        fi
+        if { [ "$PM" = "npm" ] && [ -f package-lock.json ]; } || { [ "$PM" = "yarn" ] && [ -f yarn.lock ]; }; then
+          echo "node-lock=present" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Install NodeJS
+      id: node
+      if: steps.state.outputs.node != 'present'
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version-file: ${{ hashFiles('.nvmrc') != '' && '.nvmrc' || '' }}
+        node-version: ${{ hashFiles('.nvmrc') == '' && 'lts/*' || '' }}
+
+    - name: List node_modules folders
+      id: node-paths
+      if: steps.state.outputs.node != 'present'
+      shell: bash
+      run: |
+        shopt -s globstar nullglob
+        {
+          echo "paths<<EOF"
+          echo "node_modules"
+          node -e '
+            const ws = require( "./package.json" ).workspaces || [];
+            for ( const pattern of Array.isArray( ws ) ? ws : ws.packages || [] ) console.log( pattern );
+          ' | while read -r pattern; do
+            for dir in $pattern; do
+              if [ -f "$dir/package.json" ]; then
+                echo "$dir/node_modules"
+              fi
+            done
+          done
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+
+    # Only with the selected manager's lockfile; the manifests are in the key too, since `yarn install` isn't frozen.
+    - name: Cache node_modules
+      id: node-cache
+      if: steps.state.outputs.node != 'present' && steps.state.outputs.node-lock == 'present'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ steps.node-paths.outputs.paths }}
+        key: wporg-lint-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ steps.pm.outputs.manager }}-build-${{ inputs.build }}-${{ hashFiles(steps.pm.outputs.manager == 'npm' && 'package-lock.json' || 'yarn.lock', '**/package.json', '!**/node_modules/**', '!vendor/**') }}
+
+    - name: Install Node dependencies
+      if: steps.state.outputs.node != 'present' && steps.node-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PM: ${{ steps.pm.outputs.manager }}
+        BUILD: ${{ inputs.build }}
+      run: |
+        # A build can depend on postinstall work, such as patch-package or native binaries.
+        scripts="--ignore-scripts"
+        if [ "$BUILD" = "true" ]; then
+          scripts=""
+        fi
+        if [ "$PM" = "yarn" ]; then
+          yarn install $scripts --non-interactive
+        elif [ -f "package-lock.json" ]; then
+          npm ci $scripts --no-audit --no-fund
+        else
+          npm install $scripts --no-audit --no-fund
+        fi
+
+    - name: Setup PHP
+      if: steps.state.outputs.php != 'present'
+      uses: shivammathur/setup-php@accd6127cb78bee3e8082180cb391013d204ef9f # v2.37.0
+      with:
+        php-version: ${{ inputs.php-version }}
+        coverage: none
+      env:
+        COMPOSER_TOKEN: ${{ inputs.token }}
+
+    # Only with a lockfile and no path repository: otherwise the same key can stand for different code.
+    - name: Cache Composer vendor
+      id: vendor-cache
+      if: steps.state.outputs.php != 'present' && steps.state.outputs.composer-lock == 'present'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: vendor
+        key: wporg-lint-vendor-${{ runner.os }}-php-${{ inputs.php-version }}-${{ hashFiles('composer.lock', 'composer.json') }}
+
+    - name: Install Composer dependencies
+      if: steps.state.outputs.php != 'present' && steps.vendor-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        if grep -qE '"type"[[:space:]]*:[[:space:]]*"svn"|\.svn\.wordpress\.org' composer.json composer.lock 2>/dev/null; then
+          sudo apt-get install -y --no-install-recommends subversion
+        fi
+        composer install --no-interaction --prefer-dist || composer update --no-interaction --prefer-dist 'wporg/*' || {
+          echo "::error::Composer could not resolve dependencies. See https://github.com/WordPress/wporg-repo-tools#coding-standards"
+          exit 1
+        }
+
+    # Not the project's setup:tools: in many projects it also runs a full install, with scripts.
+    - name: Generate the shared configs
+      if: steps.state.outputs.node != 'present' || steps.state.outputs.php != 'present'
+      shell: bash
+      env:
+        TEXTDOMAIN: ${{ inputs.text-domain }}
+      run: |
+        if [ -z "$TEXTDOMAIN" ]; then
+          echo "::error::Set the lint action's text-domain input when the setup action has not run first."
+          exit 1
+        fi
+        composer exec update-configs
+
     - name: Cache PHPCS results
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
@@ -57,6 +196,7 @@ runs:
       shell: bash
       env:
         PM: ${{ steps.pm.outputs.manager }}
+        BUILD: ${{ inputs.build }}
         XDG_CACHE_HOME: ${{ runner.temp }}/phpcs-cache
       run: |
         log_dir=$(mktemp -d)
@@ -95,9 +235,20 @@ runs:
           pid_php=$!
         fi
 
+        pid_build=""
+        if [ "$BUILD" = "true" ]; then
+          if [ "$PM" = "yarn" ]; then
+            ( yarn workspaces run build ) > "$log_dir/build.log" 2>&1 &
+          else
+            ( npm run build --workspaces --if-present ) > "$log_dir/build.log" 2>&1 &
+          fi
+          pid_build=$!
+        fi
+
         rc_css=0; wait "$pid_css" || rc_css=$?
         rc_js=0; wait "$pid_js" || rc_js=$?
         rc_php=0; wait "$pid_php" || rc_php=$?
+        rc_build=0; [ -z "$pid_build" ] || wait "$pid_build" || rc_build=$?
 
         echo "::group::Lint CSS ($PM)"
         cat "$log_dir/css.log"
@@ -120,6 +271,15 @@ runs:
           echo "::error::Lint PHP failed (exit $rc_php)"
         fi
 
-        if [ "$rc_css" -ne 0 ] || [ "$rc_js" -ne 0 ] || [ "$rc_php" -ne 0 ]; then
+        if [ -n "$pid_build" ]; then
+          echo "::group::Build ($PM)"
+          cat "$log_dir/build.log"
+          echo "::endgroup::"
+          if [ "$rc_build" -ne 0 ]; then
+            echo "::error::Build failed (exit $rc_build)"
+          fi
+        fi
+
+        if [ "$rc_css" -ne 0 ] || [ "$rc_js" -ne 0 ] || [ "$rc_php" -ne 0 ] || [ "$rc_build" -ne 0 ]; then
           exit 1
         fi
