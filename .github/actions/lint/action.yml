@@ -55,6 +55,8 @@ runs:
     - name: Check for an existing setup
       id: state
       shell: bash
+      env:
+        PM: ${{ steps.pm.outputs.manager }}
       run: |
         if [ -d node_modules ]; then
           echo "node=present" >> "$GITHUB_OUTPUT"
@@ -62,10 +64,11 @@ runs:
         if [ -x vendor/bin/phpcs ]; then
           echo "php=present" >> "$GITHUB_OUTPUT"
         fi
-        if [ -f composer.lock ]; then
+        # A path repository's lock entry doesn't change when its files do, so the vendor cache would go stale.
+        if [ -f composer.lock ] && ! grep -qE '"type"[[:space:]]*:[[:space:]]*"path"' composer.json; then
           echo "composer-lock=present" >> "$GITHUB_OUTPUT"
         fi
-        if [ -f package-lock.json ] || [ -f yarn.lock ]; then
+        if { [ "$PM" = "npm" ] && [ -f package-lock.json ]; } || { [ "$PM" = "yarn" ] && [ -f yarn.lock ]; }; then
           echo "node-lock=present" >> "$GITHUB_OUTPUT"
         fi
 
@@ -99,14 +102,14 @@ runs:
           echo "EOF"
         } >> "$GITHUB_OUTPUT"
 
-    # Only with a lockfile: without one, the key can't change when package.json does.
+    # Only with the selected manager's lockfile; the manifests are in the key too, since `yarn install` isn't frozen.
     - name: Cache node_modules
       id: node-cache
       if: steps.state.outputs.node != 'present' && steps.state.outputs.node-lock == 'present'
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.node-paths.outputs.paths }}
-        key: wporg-lint-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ steps.pm.outputs.manager }}-${{ hashFiles('package-lock.json', 'yarn.lock') }}
+        key: wporg-lint-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ steps.pm.outputs.manager }}-${{ hashFiles(steps.pm.outputs.manager == 'npm' && 'package-lock.json' || 'yarn.lock', '**/package.json', '!**/node_modules/**', '!vendor/**') }}
 
     - name: Install Node dependencies
       if: steps.state.outputs.node != 'present' && steps.node-cache.outputs.cache-hit != 'true'
@@ -131,7 +134,7 @@ runs:
       env:
         COMPOSER_TOKEN: ${{ inputs.token }}
 
-    # Only with a lockfile: without one, the same composer.json can resolve to different code (e.g. path repositories).
+    # Only with a lockfile and no path repository: otherwise the same key can stand for different code.
     - name: Cache Composer vendor
       id: vendor-cache
       if: steps.state.outputs.php != 'present' && steps.state.outputs.composer-lock == 'present'
