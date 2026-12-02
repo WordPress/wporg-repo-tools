@@ -80,26 +80,37 @@ runs:
         node-version-file: ${{ hashFiles('.nvmrc') != '' && '.nvmrc' || '' }}
         node-version: ${{ hashFiles('.nvmrc') == '' && 'lts/*' || '' }}
 
+    # Hashed here, not with hashFiles in the key: the post step would re-glob the restored node_modules.
     - name: List node_modules folders
       id: node-paths
       if: steps.state.outputs.node != 'present'
       shell: bash
+      env:
+        PM: ${{ steps.pm.outputs.manager }}
       run: |
         shopt -s globstar nullglob
+        paths=(node_modules)
+        manifests=(package.json)
+        while read -r pattern; do
+          for dir in $pattern; do
+            if [ -f "$dir/package.json" ]; then
+              paths+=("$dir/node_modules")
+              manifests+=("$dir/package.json")
+            fi
+          done
+        done < <(node -e '
+          const ws = require( "./package.json" ).workspaces || [];
+          for ( const pattern of Array.isArray( ws ) ? ws : ws.packages || [] ) console.log( pattern );
+        ')
+        lockfile=yarn.lock
+        if [ "$PM" = "npm" ]; then
+          lockfile=package-lock.json
+        fi
         {
           echo "paths<<EOF"
-          echo "node_modules"
-          node -e '
-            const ws = require( "./package.json" ).workspaces || [];
-            for ( const pattern of Array.isArray( ws ) ? ws : ws.packages || [] ) console.log( pattern );
-          ' | while read -r pattern; do
-            for dir in $pattern; do
-              if [ -f "$dir/package.json" ]; then
-                echo "$dir/node_modules"
-              fi
-            done
-          done
+          printf '%s\n' "${paths[@]}"
           echo "EOF"
+          echo "hash=$(cat "$lockfile" "${manifests[@]}" 2>/dev/null | sha256sum | cut -d' ' -f1)"
         } >> "$GITHUB_OUTPUT"
 
     # Only with the selected manager's lockfile; the manifests are in the key too, since `yarn install` isn't frozen.
@@ -109,7 +120,7 @@ runs:
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.node-paths.outputs.paths }}
-        key: wporg-lint-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ steps.pm.outputs.manager }}-build-${{ inputs.build }}-${{ hashFiles(steps.pm.outputs.manager == 'npm' && 'package-lock.json' || 'yarn.lock', '**/package.json', '!**/node_modules/**', '!vendor/**') }}
+        key: wporg-lint-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ steps.pm.outputs.manager }}-build-${{ inputs.build }}-${{ steps.node-paths.outputs.hash }}
 
     - name: Install Node dependencies
       if: steps.state.outputs.node != 'present' && steps.node-cache.outputs.cache-hit != 'true'
