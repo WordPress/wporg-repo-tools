@@ -152,6 +152,7 @@ jobs:
         with:
           packageManager: ${{ matrix.packageManager }}
           php-version: ${{ matrix.php-version }}
+          text-domain: wporg
           build: "true"
 
       - name: Assert the shared configs catch violations

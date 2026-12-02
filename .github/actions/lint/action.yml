@@ -14,6 +14,10 @@ inputs:
     description: "PHP version to install on the runner. Only used when the setup action has not run first."
     required: false
     default: "8.4"
+  text-domain:
+    description: "The project's text domain, for the shared configs. Required when the setup action has not run first."
+    required: false
+    default: ""
   build:
     description: "Also build all workspaces, in parallel with the linters, so a change that breaks the build fails the check."
     required: false
@@ -61,6 +65,9 @@ runs:
         if [ -f composer.lock ]; then
           echo "composer-lock=present" >> "$GITHUB_OUTPUT"
         fi
+        if [ -f package-lock.json ] || [ -f yarn.lock ]; then
+          echo "node-lock=present" >> "$GITHUB_OUTPUT"
+        fi
 
     - name: Install NodeJS
       id: node
@@ -92,9 +99,10 @@ runs:
           echo "EOF"
         } >> "$GITHUB_OUTPUT"
 
+    # Only with a lockfile: without one, the key can't change when package.json does.
     - name: Cache node_modules
       id: node-cache
-      if: steps.state.outputs.node != 'present'
+      if: steps.state.outputs.node != 'present' && steps.state.outputs.node-lock == 'present'
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.node-paths.outputs.paths }}
@@ -144,12 +152,18 @@ runs:
           exit 1
         }
 
+    # Not the project's setup:tools: in many projects it also runs a full install, with scripts.
     - name: Generate the shared configs
       if: steps.state.outputs.node != 'present' || steps.state.outputs.php != 'present'
       shell: bash
       env:
-        PM: ${{ steps.pm.outputs.manager }}
-      run: $PM run setup:tools
+        TEXTDOMAIN: ${{ inputs.text-domain }}
+      run: |
+        if [ -z "$TEXTDOMAIN" ]; then
+          echo "::error::Set the lint action's text-domain input when the setup action has not run first."
+          exit 1
+        fi
+        composer exec update-configs
 
     - name: Cache PHPCS results
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0

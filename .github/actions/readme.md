@@ -59,10 +59,11 @@ steps:
   - uses: actions/checkout@v4
   - uses: WordPress/wporg-repo-tools/.github/actions/lint@trunk
     with:
+      text-domain: wporg
       build: true
 ```
 
-`build: true` also runs each workspace's `build` alongside the linters, so a pull request that breaks the build still fails; without `setup`, nothing else builds before merge. It accepts `php-version` (default `8.4`) and `token` (default: the workflow's `GITHUB_TOKEN`) for that install. The Composer cache only applies when the project commits `composer.lock`. When `setup` has already run in the job, `lint` uses what it installed.
+`build: true` also runs each workspace's `build` alongside the linters, so a pull request that breaks the build still fails; without `setup`, nothing else builds before merge. `text-domain` is required in this mode: the configs are generated with `update-configs` directly, since a project's `setup:tools` often also runs a full install. It also accepts `php-version` (default `8.4`) and `token` (default: the workflow's `GITHUB_TOKEN`) for that install. Each cache only applies when the project commits the matching lockfile. When `setup` has already run in the job, `lint` uses what it installed.
 
 `setup`, `lint`, and `test-php` accept `packageManager`, which defaults to `auto` (selecting `npm` when `package-lock.json` is present without `yarn.lock`, otherwise `yarn`). You can also pass `yarn` or `npm` explicitly:
 
