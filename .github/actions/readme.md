@@ -52,7 +52,7 @@ The setup action accepts a few inputs. `token` is required for composer to insta
 
 ### Fast linting
 
-`lint` doesn't need `setup` first. On its own, it installs only what linting needs: Node dependencies without install scripts, and Composer dependencies, both restored from caches keyed on the lockfiles. On a cache hit a lint run takes seconds rather than minutes, so a lint workflow only needs:
+`lint` doesn't need `setup` first. On its own, it installs only what linting needs: Node dependencies (without install scripts unless `build` is on) and Composer dependencies, both restored from caches keyed on the lockfiles. On a cache hit a lint run takes seconds rather than minutes, so a lint workflow only needs:
 
 ```yml
 steps:

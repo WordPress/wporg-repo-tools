@@ -159,6 +159,32 @@ jobs:
         shell: bash
         run: ./action-source/.github/tests/assert-lint-fixtures.sh
 
+      - name: Break the workspace build
+        shell: bash
+        run: |
+          jq '.scripts.build = "exit 1"' workspaces/stub/package.json > package.json.tmp
+          mv package.json.tmp workspaces/stub/package.json
+
+      - name: Run lint action with a failing build
+        id: failing-build
+        continue-on-error: true
+        uses: ./action-source/.github/actions/lint
+        with:
+          packageManager: ${{ matrix.packageManager }}
+          php-version: ${{ matrix.php-version }}
+          text-domain: wporg
+          build: "true"
+
+      - name: Assert a failing build fails the lint action
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.failing-build.outcome }}
+        run: |
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "::error::The lint action passed although the workspace build failed."
+            exit 1
+          fi
+
   i18n:
     name: i18n (php ${{ matrix.php-version }})
     runs-on: ubuntu-latest
