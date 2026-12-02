@@ -152,6 +152,7 @@ jobs:
         with:
           packageManager: ${{ matrix.packageManager }}
           php-version: ${{ matrix.php-version }}
+          build: "true"
 
       - name: Assert the shared configs catch violations
         shell: bash

@@ -14,6 +14,10 @@ inputs:
     description: "PHP version to install on the runner. Only used when the setup action has not run first."
     required: false
     default: "8.4"
+  build:
+    description: "Also build all workspaces, in parallel with the linters, so a change that breaks the build fails the check."
+    required: false
+    default: "false"
 
 runs:
   using: "composite"
@@ -169,6 +173,7 @@ runs:
       shell: bash
       env:
         PM: ${{ steps.pm.outputs.manager }}
+        BUILD: ${{ inputs.build }}
         XDG_CACHE_HOME: ${{ runner.temp }}/phpcs-cache
       run: |
         log_dir=$(mktemp -d)
@@ -207,9 +212,20 @@ runs:
           pid_php=$!
         fi
 
+        pid_build=""
+        if [ "$BUILD" = "true" ]; then
+          if [ "$PM" = "yarn" ]; then
+            ( yarn workspaces run build ) > "$log_dir/build.log" 2>&1 &
+          else
+            ( npm run build --workspaces --if-present ) > "$log_dir/build.log" 2>&1 &
+          fi
+          pid_build=$!
+        fi
+
         rc_css=0; wait "$pid_css" || rc_css=$?
         rc_js=0; wait "$pid_js" || rc_js=$?
         rc_php=0; wait "$pid_php" || rc_php=$?
+        rc_build=0; [ -z "$pid_build" ] || wait "$pid_build" || rc_build=$?
 
         echo "::group::Lint CSS ($PM)"
         cat "$log_dir/css.log"
@@ -232,6 +248,15 @@ runs:
           echo "::error::Lint PHP failed (exit $rc_php)"
         fi
 
-        if [ "$rc_css" -ne 0 ] || [ "$rc_js" -ne 0 ] || [ "$rc_php" -ne 0 ]; then
+        if [ -n "$pid_build" ]; then
+          echo "::group::Build ($PM)"
+          cat "$log_dir/build.log"
+          echo "::endgroup::"
+          if [ "$rc_build" -ne 0 ]; then
+            echo "::error::Build failed (exit $rc_build)"
+          fi
+        fi
+
+        if [ "$rc_css" -ne 0 ] || [ "$rc_js" -ne 0 ] || [ "$rc_php" -ne 0 ] || [ "$rc_build" -ne 0 ]; then
           exit 1
         fi
