@@ -80,36 +80,58 @@ runs:
         node-version-file: ${{ hashFiles('.nvmrc') != '' && '.nvmrc' || '' }}
         node-version: ${{ hashFiles('.nvmrc') == '' && 'lts/*' || '' }}
 
+    # Hashed here, not with hashFiles in the key: the post step would re-glob the restored node_modules.
     - name: List node_modules folders
       id: node-paths
       if: steps.state.outputs.node != 'present'
       shell: bash
+      env:
+        PM: ${{ steps.pm.outputs.manager }}
       run: |
         shopt -s globstar nullglob
+        paths=(node_modules)
+        manifests=(package.json)
+        while read -r pattern; do
+          for dir in $pattern; do
+            if [ -f "$dir/package.json" ]; then
+              paths+=("$dir/node_modules")
+              manifests+=("$dir/package.json")
+            fi
+          done
+        done < <(node -e '
+          const ws = require( "./package.json" ).workspaces || [];
+          for ( const pattern of Array.isArray( ws ) ? ws : ws.packages || [] ) console.log( pattern );
+        ')
+        lockfile=yarn.lock
+        if [ "$PM" = "npm" ]; then
+          lockfile=package-lock.json
+        fi
         {
           echo "paths<<EOF"
-          echo "node_modules"
-          node -e '
-            const ws = require( "./package.json" ).workspaces || [];
-            for ( const pattern of Array.isArray( ws ) ? ws : ws.packages || [] ) console.log( pattern );
-          ' | while read -r pattern; do
-            for dir in $pattern; do
-              if [ -f "$dir/package.json" ]; then
-                echo "$dir/node_modules"
-              fi
-            done
-          done
+          printf '%s\n' "${paths[@]}"
           echo "EOF"
+          echo "hash=$(cat "$lockfile" "${manifests[@]}" 2>/dev/null | sha256sum | cut -d' ' -f1)"
         } >> "$GITHUB_OUTPUT"
+        # A local dependency's files can change without the lockfile or manifests, so its copy in the cache would go stale.
+        if node -e '
+          const types = [ "dependencies", "devDependencies", "optionalDependencies" ];
+          const local = process.argv.slice( 1 ).some( ( file ) => {
+            const manifest = require( require( "path" ).resolve( file ) );
+            return types.some( ( type ) => Object.values( manifest[ type ] || {} ).some( ( spec ) => /^(file|link|portal):/.test( spec ) ) );
+          } );
+          process.exit( local ? 0 : 1 );
+        ' "${manifests[@]}"; then
+          echo "local-deps=present" >> "$GITHUB_OUTPUT"
+        fi
 
-    # Only with the selected manager's lockfile; the manifests are in the key too, since `yarn install` isn't frozen.
+    # Only with the selected manager's lockfile and no local dependencies; the manifests are in the key too, since `yarn install` isn't frozen.
     - name: Cache node_modules
       id: node-cache
-      if: steps.state.outputs.node != 'present' && steps.state.outputs.node-lock == 'present'
+      if: steps.state.outputs.node != 'present' && steps.state.outputs.node-lock == 'present' && steps.node-paths.outputs.local-deps != 'present'
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.node-paths.outputs.paths }}
-        key: wporg-lint-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ steps.pm.outputs.manager }}-build-${{ inputs.build }}-${{ hashFiles(steps.pm.outputs.manager == 'npm' && 'package-lock.json' || 'yarn.lock', '**/package.json', '!**/node_modules/**', '!vendor/**') }}
+        key: wporg-lint-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ steps.pm.outputs.manager }}-build-${{ inputs.build }}-${{ steps.node-paths.outputs.hash }}
 
     - name: Install Node dependencies
       if: steps.state.outputs.node != 'present' && steps.node-cache.outputs.cache-hit != 'true'
