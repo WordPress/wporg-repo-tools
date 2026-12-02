@@ -112,11 +112,22 @@ runs:
           echo "EOF"
           echo "hash=$(cat "$lockfile" "${manifests[@]}" 2>/dev/null | sha256sum | cut -d' ' -f1)"
         } >> "$GITHUB_OUTPUT"
+        # A local dependency's files can change without the lockfile or manifests, so its copy in the cache would go stale.
+        if node -e '
+          const types = [ "dependencies", "devDependencies", "optionalDependencies" ];
+          const local = process.argv.slice( 1 ).some( ( file ) => {
+            const manifest = require( require( "path" ).resolve( file ) );
+            return types.some( ( type ) => Object.values( manifest[ type ] || {} ).some( ( spec ) => /^(file|link|portal):/.test( spec ) ) );
+          } );
+          process.exit( local ? 0 : 1 );
+        ' "${manifests[@]}"; then
+          echo "local-deps=present" >> "$GITHUB_OUTPUT"
+        fi
 
-    # Only with the selected manager's lockfile; the manifests are in the key too, since `yarn install` isn't frozen.
+    # Only with the selected manager's lockfile and no local dependencies; the manifests are in the key too, since `yarn install` isn't frozen.
     - name: Cache node_modules
       id: node-cache
-      if: steps.state.outputs.node != 'present' && steps.state.outputs.node-lock == 'present'
+      if: steps.state.outputs.node != 'present' && steps.state.outputs.node-lock == 'present' && steps.node-paths.outputs.local-deps != 'present'
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.node-paths.outputs.paths }}
