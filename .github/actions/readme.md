@@ -50,6 +50,18 @@ The setup action accepts a few inputs. `token` is required for composer to insta
     php-version: "8.4"
 ```
 
+### Fast linting
+
+`lint` doesn't need `setup` first. On its own, it installs only what linting needs: Node dependencies without install scripts, and Composer dependencies, both restored from caches keyed on the lockfiles, with no build. On a cache hit a lint run takes seconds rather than minutes, so a lint workflow only needs:
+
+```yml
+steps:
+  - uses: actions/checkout@v4
+  - uses: WordPress/wporg-repo-tools/.github/actions/lint@trunk
+```
+
+It accepts `php-version` (default `8.4`) and `token` (default: the workflow's `GITHUB_TOKEN`) for that install. The Composer cache only applies when the project commits `composer.lock`. When `setup` has already run in the job, `lint` uses what it installed.
+
 `setup`, `lint`, and `test-php` accept `packageManager`, which defaults to `auto` (selecting `npm` when `package-lock.json` is present without `yarn.lock`, otherwise `yarn`). You can also pass `yarn` or `npm` explicitly:
 
 ```yml

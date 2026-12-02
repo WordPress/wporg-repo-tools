@@ -124,6 +124,39 @@ jobs:
         shell: bash
         run: ./action-source/.github/tests/assert-lint-fixtures.sh
 
+  # The lint action on its own installs what it needs; consumers skip setup for speed.
+  lint-standalone:
+    name: lint standalone (${{ matrix.packageManager }}, php ${{ matrix.php-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        packageManager:
+          - yarn
+          - npm
+        php-version:
+          - "8.4"
+          - "8.5"
+    steps:
+      - name: Check out this repo as the action source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: action-source
+
+      - name: Stage the consumer fixture at the workspace root
+        shell: bash
+        run: cp -a action-source/.github/tests/fixture-consumer/. .
+
+      - name: Run lint action without setup
+        uses: ./action-source/.github/actions/lint
+        with:
+          packageManager: ${{ matrix.packageManager }}
+          php-version: ${{ matrix.php-version }}
+
+      - name: Assert the shared configs catch violations
+        shell: bash
+        run: ./action-source/.github/tests/assert-lint-fixtures.sh
+
   i18n:
     name: i18n (php ${{ matrix.php-version }})
     runs-on: ubuntu-latest
