@@ -111,7 +111,7 @@ that. Delete the generated configs once and re-run `update:tools`:
 
 ```bash
 rm -f phpcs.xml.dist eslint.config.js .eslintrc.js .prettierrc.js .stylelintrc
-yarn update:tools   # or: npm run update:tools
+npm run update:tools
 ```
 
 Projects that keep the generated configs out of version control are unaffected, because a fresh

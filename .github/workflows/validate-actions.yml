@@ -6,9 +6,7 @@ name: Validate composite actions
 # consumer repo looks like (composer.json, package.json, .nvmrc, lockfiles,
 # .wp-env.json, plugin bootstrap, tests/).
 #
-# The fixture pins Node 24: @wordpress/scripts 35 needs >=22.19.0. Yarn enforces
-# `engines` and fails the install where npm ignores it, so too old a Node fails
-# the yarn jobs only.
+# The fixture pins Node 24: @wordpress/scripts 35 needs >=22.19.0.
 #
 # Each PHP-touching job runs on a matrix of PHP versions so we exercise the
 # minimum supported version (8.4) and the next major (8.5). For test-php we
@@ -38,14 +36,11 @@ permissions:
 
 jobs:
   setup:
-    name: setup (${{ matrix.packageManager }}, php ${{ matrix.php-version }})
+    name: setup (php ${{ matrix.php-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        packageManager:
-          - yarn
-          - npm
         php-version:
           - "8.4"
           - "8.5"
@@ -63,19 +58,15 @@ jobs:
         uses: ./action-source/.github/actions/setup
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          packageManager: ${{ matrix.packageManager }}
           skip-build: "true"
           php-version: ${{ matrix.php-version }}
 
   lint:
-    name: lint (${{ matrix.packageManager }}, php ${{ matrix.php-version }})
+    name: lint (php ${{ matrix.php-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        packageManager:
-          - yarn
-          - npm
         php-version:
           - "8.4"
           - "8.5"
@@ -93,7 +84,6 @@ jobs:
         uses: ./action-source/.github/actions/setup
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          packageManager: ${{ matrix.packageManager }}
           php-version: ${{ matrix.php-version }}
 
       - name: Assert the shared coding standards resolved
@@ -115,8 +105,6 @@ jobs:
       # Conforming code: proves a rule change has not made the config reject it.
       - name: Run lint action
         uses: ./action-source/.github/actions/lint
-        with:
-          packageManager: ${{ matrix.packageManager }}
 
       # Violating code: proves the shared config is the one in effect, not a
       # default that happened to load.
@@ -126,14 +114,11 @@ jobs:
 
   # The lint action on its own installs what it needs; consumers skip setup for speed.
   lint-standalone:
-    name: lint standalone (${{ matrix.packageManager }}, php ${{ matrix.php-version }})
+    name: lint standalone (php ${{ matrix.php-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        packageManager:
-          - yarn
-          - npm
         php-version:
           - "8.4"
           - "8.5"
@@ -150,7 +135,6 @@ jobs:
       - name: Run lint action without setup
         uses: ./action-source/.github/actions/lint
         with:
-          packageManager: ${{ matrix.packageManager }}
           php-version: ${{ matrix.php-version }}
           text-domain: wporg
           build: "true"
@@ -170,7 +154,6 @@ jobs:
         continue-on-error: true
         uses: ./action-source/.github/actions/lint
         with:
-          packageManager: ${{ matrix.packageManager }}
           php-version: ${{ matrix.php-version }}
           text-domain: wporg
           build: "true"
@@ -223,14 +206,11 @@ jobs:
           php-version: ${{ matrix.php-version }}
 
   test-php:
-    name: test-php (${{ matrix.packageManager }}, php ${{ matrix.php-version }})
+    name: test-php (php ${{ matrix.php-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        packageManager:
-          - yarn
-          - npm
         php-version:
           - "8.4"
           - "8.5"
@@ -244,18 +224,6 @@ jobs:
         shell: bash
         run: cp -a action-source/.github/tests/fixture-consumer/. .
 
-      # Drop the opposite lockfile so this job also exercises packageManager: auto.
-      - name: Keep only the matrix package manager lockfile
-        shell: bash
-        env:
-          PM: ${{ matrix.packageManager }}
-        run: |
-          if [ "$PM" = "npm" ]; then
-            rm -f yarn.lock
-          else
-            rm -f package-lock.json
-          fi
-
       # PHPUnit runs inside wp-env's cli container, so the wp-env phpVersion
       # determines what PHP the tests actually execute under. Rewrite the
       # fixture's .wp-env.json to match the matrix entry.
@@ -266,12 +234,12 @@ jobs:
           mv .wp-env.json.tmp .wp-env.json
           cat .wp-env.json
 
-      - name: Run setup action (auto-detected)
+      - name: Run setup action
         uses: ./action-source/.github/actions/setup
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           skip-build: "true"
           php-version: ${{ matrix.php-version }}
 
-      - name: Run test-php action (auto-detected)
+      - name: Run test-php action
         uses: ./action-source/.github/actions/test-php
