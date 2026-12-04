@@ -18,7 +18,7 @@ The commands in the actions assume a few standard scripts are available.
 
 The parent project needs:
 
-- `setup:tools` for setup action: set up the configs for dev tools.
+- `setup:tools` for setup action: set up the configs for dev tools. The action installs dependencies first, so in a fresh local clone run `composer install` and `npm install` before `setup:tools`.
 - `lint:php` for lint action: run phpcs across the appropriate files
 - `wp-env` for test-php action: map to a wp-env instance
 - `test:php` for test-php action: run phpunit tests
