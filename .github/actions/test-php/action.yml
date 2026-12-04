@@ -6,10 +6,6 @@ inputs:
     description: "Path to a custom wp-env config file (passed as --config to wp-env)"
     required: false
     default: ""
-  packageManager:
-    description: "Deprecated. npm is always used."
-    required: false
-    default: "npm"
 
 runs:
   using: "composite"

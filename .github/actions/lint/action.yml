@@ -2,10 +2,6 @@ name: "Lint"
 description: "Run all linters"
 
 inputs:
-  packageManager:
-    description: "Deprecated. npm is always used."
-    required: false
-    default: "npm"
   token:
     description: "A GitHub token, for Composer. Only used when the setup action has not run first."
     required: false

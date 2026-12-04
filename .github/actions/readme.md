@@ -64,5 +64,3 @@ steps:
 ```
 
 `build: true` also runs each workspace’s `build` alongside the linters, so a pull request that breaks the build still fails; without `setup`, nothing else builds before merge. `text-domain` is required in this mode: the configs are generated with `update-configs` directly, since a project’s `setup:tools` often also runs a full install. It also accepts `php-version` (default `8.4`) and `token` (default: the workflow’s `GITHUB_TOKEN`) for that install. Each cache only applies when the project commits `package-lock.json` or `composer.lock`, and the Composer cache is skipped when `composer.json` uses a path repository. When `setup` has already run in the job, `lint` uses what it installed.
-
-The `packageManager` input on `setup`, `lint`, and `test-php` is deprecated and kept only for backwards compatibility; npm is always used.

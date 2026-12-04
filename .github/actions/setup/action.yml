@@ -6,11 +6,6 @@ inputs:
     description: "A GitHub token."
     required: true
     type: string
-  packageManager:
-    description: "Deprecated. npm is always used."
-    type: string
-    required: false
-    default: "npm"
   skip-build:
     description: "Skip the build step"
     type: string
