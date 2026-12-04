@@ -11,7 +11,7 @@ They are set up as separate actions to mix and match in projects — in case any
 The scripts assume a few things about a project:
 
 1. The project uses composer, with `wporg-repo-tools`, so that `composer exec update-configs` will work.
-2. The project uses yarn or npm and at least one workspace for the theme.
+2. The project uses npm and at least one workspace for the theme.
 3. Optionally, there is an `.nvmrc`.
 
 The commands in the actions assume a few standard scripts are available. 
@@ -63,13 +63,4 @@ steps:
       build: true
 ```
 
-`build: true` also runs each workspace's `build` alongside the linters, so a pull request that breaks the build still fails; without `setup`, nothing else builds before merge. `text-domain` is required in this mode: the configs are generated with `update-configs` directly, since a project's `setup:tools` often also runs a full install. It also accepts `php-version` (default `8.4`) and `token` (default: the workflow's `GITHUB_TOKEN`) for that install. Each cache only applies when the project commits the lockfile for its package manager, and the Composer cache is skipped when `composer.json` uses a path repository. When `setup` has already run in the job, `lint` uses what it installed.
-
-`setup`, `lint`, and `test-php` accept `packageManager`, which defaults to `auto` (selecting `npm` when `package-lock.json` is present without `yarn.lock`, otherwise `yarn`). You can also pass `yarn` or `npm` explicitly:
-
-```yml
-- name: Lint
-  uses: WordPress/wporg-repo-tools/.github/actions/lint
-  with:
-    packageManager: npm
-```
+`build: true` also runs each workspace’s `build` alongside the linters, so a pull request that breaks the build still fails; without `setup`, nothing else builds before merge. `text-domain` is required in this mode: the configs are generated with `update-configs` directly, since a project’s `setup:tools` often also runs a full install. It also accepts `php-version` (default `8.4`) and `token` (default: the workflow’s `GITHUB_TOKEN`) for that install. Each cache only applies when the project commits `package-lock.json` or `composer.lock`, and the Composer cache is skipped when `composer.json` uses a path repository. When `setup` has already run in the job, `lint` uses what it installed.

@@ -6,38 +6,10 @@ inputs:
     description: "Path to a custom wp-env config file (passed as --config to wp-env)"
     required: false
     default: ""
-  packageManager:
-    description: "Package manager to use. One of 'auto', 'yarn', or 'npm'."
-    required: false
-    default: "auto"
 
 runs:
   using: "composite"
   steps:
-    - name: Resolve package manager
-      id: pm
-      shell: bash
-      env:
-        PM: ${{ inputs.packageManager }}
-      run: |
-        case "$PM" in
-          yarn|npm)
-            resolved="$PM"
-            ;;
-          auto)
-            if [ -f "package-lock.json" ] && [ ! -f "yarn.lock" ]; then
-              resolved="npm"
-            else
-              resolved="yarn"
-            fi
-            ;;
-          *)
-            echo "::error::packageManager must be 'auto', 'yarn', or 'npm'."
-            exit 1
-            ;;
-        esac
-        echo "manager=$resolved" >> "$GITHUB_OUTPUT"
-
     - name: Compute wp-env Docker cache key
       id: docker-key
       shell: bash
@@ -45,7 +17,7 @@ runs:
         WP_ENV_CONFIG: ${{ inputs.wp-env-config }}
       run: |
         files=()
-        for f in ".wp-env.json" "$WP_ENV_CONFIG" "package-lock.json" "yarn.lock"; do
+        for f in ".wp-env.json" "$WP_ENV_CONFIG" "package-lock.json"; do
           if [ -n "$f" ] && [ -f "$f" ]; then
             files+=("$f")
           fi
@@ -75,18 +47,13 @@ runs:
     - name: Install WordPress
       shell: bash
       env:
-        PM: ${{ steps.pm.outputs.manager }}
         WP_ENV_CONFIG: ${{ inputs.wp-env-config }}
       run: |
         args=()
         if [ -n "$WP_ENV_CONFIG" ]; then
           args=(--config "$WP_ENV_CONFIG")
         fi
-        if [ "$PM" = "yarn" ]; then
-          yarn wp-env "${args[@]}" start
-        else
-          ./node_modules/.bin/wp-env "${args[@]}" start
-        fi
+        ./node_modules/.bin/wp-env "${args[@]}" start
 
     - name: Save wp-env Docker images to cache
       if: ${{ steps.docker-cache.outputs.cache-hit != 'true' }}
@@ -100,11 +67,4 @@ runs:
 
     - name: Running PHP unit tests
       shell: bash
-      env:
-        PM: ${{ steps.pm.outputs.manager }}
-      run: |
-        if [ "$PM" = "yarn" ]; then
-          yarn test:php
-        else
-          npm run test:php
-        fi
+      run: npm run test:php

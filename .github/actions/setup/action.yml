@@ -6,11 +6,6 @@ inputs:
     description: "A GitHub token."
     required: true
     type: string
-  packageManager:
-    description: "Package manager to use. One of 'auto', 'yarn', or 'npm'."
-    type: string
-    required: false
-    default: "auto"
   skip-build:
     description: "Skip the build step"
     type: string
@@ -26,30 +21,6 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Resolve package manager
-      id: pm
-      shell: bash
-      env:
-        PM: ${{ inputs.packageManager }}
-      run: |
-        case "$PM" in
-          yarn|npm)
-            resolved="$PM"
-            ;;
-          auto)
-            if [ -f "package-lock.json" ] && [ ! -f "yarn.lock" ]; then
-              resolved="npm"
-            else
-              resolved="yarn"
-            fi
-            ;;
-          *)
-            echo "::error::packageManager must be 'auto', 'yarn', or 'npm'."
-            exit 1
-            ;;
-        esac
-        echo "manager=$resolved" >> "$GITHUB_OUTPUT"
-
     - name: Install svn (if needed by Composer)
       shell: bash
       run: |
@@ -61,7 +32,7 @@ runs:
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:
         node-version-file: ".nvmrc"
-        cache: ${{ steps.pm.outputs.manager }}
+        cache: "npm"
 
     - name: Setup PHP with PECL extension
       uses: shivammathur/setup-php@accd6127cb78bee3e8082180cb391013d204ef9f # v2.37.0
@@ -91,21 +62,8 @@ runs:
           exit 1
         }
 
-    - name: Install Node dependencies (yarn)
+    - name: Install Node dependencies
       shell: bash
-      if: ${{ steps.pm.outputs.manager == 'yarn' }}
-      run: |
-        yarn
-        yarn setup:tools
-
-    - name: Build all included projects (yarn)
-      shell: bash
-      if: ${{ steps.pm.outputs.manager == 'yarn' && inputs.skip-build != 'true' }}
-      run: yarn workspaces run build
-
-    - name: Install Node dependencies (npm)
-      shell: bash
-      if: ${{ steps.pm.outputs.manager == 'npm' }}
       run: |
         if [ -f "package-lock.json" ]; then
           npm ci
@@ -114,7 +72,7 @@ runs:
         fi
         npm run setup:tools
 
-    - name: Build all included projects (npm)
+    - name: Build all included projects
       shell: bash
-      if: ${{ steps.pm.outputs.manager == 'npm' && inputs.skip-build != 'true' }}
+      if: ${{ inputs.skip-build != 'true' }}
       run: npm run build --workspaces --if-present

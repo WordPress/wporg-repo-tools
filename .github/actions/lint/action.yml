@@ -2,10 +2,6 @@ name: "Lint"
 description: "Run all linters"
 
 inputs:
-  packageManager:
-    description: "Package manager to use. One of 'auto', 'yarn', or 'npm'."
-    required: false
-    default: "auto"
   token:
     description: "A GitHub token, for Composer. Only used when the setup action has not run first."
     required: false
@@ -26,37 +22,10 @@ inputs:
 runs:
   using: "composite"
   steps:
-    # Resolved via env so the input never reaches a shell directly.
-    - name: Resolve package manager
-      id: pm
-      shell: bash
-      env:
-        PM: ${{ inputs.packageManager }}
-      run: |
-        case "$PM" in
-          yarn|npm)
-            resolved="$PM"
-            ;;
-          auto)
-            if [ -f "package-lock.json" ] && [ ! -f "yarn.lock" ]; then
-              resolved="npm"
-            else
-              resolved="yarn"
-            fi
-            ;;
-          *)
-            echo "::error::packageManager must be 'auto', 'yarn', or 'npm'."
-            exit 1
-            ;;
-        esac
-        echo "manager=$resolved" >> "$GITHUB_OUTPUT"
-
     # Without a prior setup run, install only what linting needs, from caches; install scripts run only for a build.
     - name: Check for an existing setup
       id: state
       shell: bash
-      env:
-        PM: ${{ steps.pm.outputs.manager }}
       run: |
         if [ -d node_modules ]; then
           echo "node=present" >> "$GITHUB_OUTPUT"
@@ -68,7 +37,7 @@ runs:
         if [ -f composer.lock ] && ! grep -qE '"type"[[:space:]]*:[[:space:]]*"path"' composer.json; then
           echo "composer-lock=present" >> "$GITHUB_OUTPUT"
         fi
-        if { [ "$PM" = "npm" ] && [ -f package-lock.json ]; } || { [ "$PM" = "yarn" ] && [ -f yarn.lock ]; }; then
+        if [ -f package-lock.json ]; then
           echo "node-lock=present" >> "$GITHUB_OUTPUT"
         fi
 
@@ -85,8 +54,6 @@ runs:
       id: node-paths
       if: steps.state.outputs.node != 'present'
       shell: bash
-      env:
-        PM: ${{ steps.pm.outputs.manager }}
       run: |
         shopt -s globstar nullglob
         paths=(node_modules)
@@ -102,15 +69,11 @@ runs:
           const ws = require( "./package.json" ).workspaces || [];
           for ( const pattern of Array.isArray( ws ) ? ws : ws.packages || [] ) console.log( pattern );
         ')
-        lockfile=yarn.lock
-        if [ "$PM" = "npm" ]; then
-          lockfile=package-lock.json
-        fi
         {
           echo "paths<<EOF"
           printf '%s\n' "${paths[@]}"
           echo "EOF"
-          echo "hash=$(cat "$lockfile" "${manifests[@]}" 2>/dev/null | sha256sum | cut -d' ' -f1)"
+          echo "hash=$(cat package-lock.json "${manifests[@]}" 2>/dev/null | sha256sum | cut -d' ' -f1)"
         } >> "$GITHUB_OUTPUT"
         # A local dependency's files can change without the lockfile or manifests, so its copy in the cache would go stale.
         if node -e '
@@ -124,20 +87,19 @@ runs:
           echo "local-deps=present" >> "$GITHUB_OUTPUT"
         fi
 
-    # Only with the selected manager's lockfile and no local dependencies; the manifests are in the key too, since `yarn install` isn't frozen.
+    # Only with a lockfile and no local dependencies, so restored node_modules cannot go stale.
     - name: Cache node_modules
       id: node-cache
       if: steps.state.outputs.node != 'present' && steps.state.outputs.node-lock == 'present' && steps.node-paths.outputs.local-deps != 'present'
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.node-paths.outputs.paths }}
-        key: wporg-lint-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ steps.pm.outputs.manager }}-build-${{ inputs.build }}-${{ steps.node-paths.outputs.hash }}
+        key: wporg-lint-node-modules-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-npm-build-${{ inputs.build }}-${{ steps.node-paths.outputs.hash }}
 
     - name: Install Node dependencies
       if: steps.state.outputs.node != 'present' && steps.node-cache.outputs.cache-hit != 'true'
       shell: bash
       env:
-        PM: ${{ steps.pm.outputs.manager }}
         BUILD: ${{ inputs.build }}
       run: |
         # A build can depend on postinstall work, such as patch-package or native binaries.
@@ -145,9 +107,7 @@ runs:
         if [ "$BUILD" = "true" ]; then
           scripts=""
         fi
-        if [ "$PM" = "yarn" ]; then
-          yarn install $scripts --non-interactive
-        elif [ -f "package-lock.json" ]; then
+        if [ -f "package-lock.json" ]; then
           npm ci $scripts --no-audit --no-fund
         else
           npm install $scripts --no-audit --no-fund
@@ -213,11 +173,10 @@ runs:
           ./vendor/bin/phpcs --config-set cache 1
         fi
 
-    # Lint in parallel with buffered logs; no --if-present, so a missing workspace lint script fails like the yarn leg.
+    # Lint in parallel with buffered logs; no --if-present, so a missing workspace lint script fails.
     - name: Run linters in parallel
       shell: bash
       env:
-        PM: ${{ steps.pm.outputs.manager }}
         BUILD: ${{ inputs.build }}
         XDG_CACHE_HOME: ${{ runner.temp }}/phpcs-cache
       run: |
@@ -241,29 +200,16 @@ runs:
           fi
         }
 
-        if [ "$PM" = "yarn" ]; then
-          ( yarn workspaces run lint:css ) > "$log_dir/css.log" 2>&1 &
-          pid_css=$!
-          ( yarn workspaces run lint:js ) > "$log_dir/js.log" 2>&1 &
-          pid_js=$!
-          ( yarn run lint:php ) > "$log_dir/php.log" 2>&1 &
-          pid_php=$!
-        else
-          ( run_npm_workspaces lint:css ) > "$log_dir/css.log" 2>&1 &
-          pid_css=$!
-          ( run_npm_workspaces lint:js ) > "$log_dir/js.log" 2>&1 &
-          pid_js=$!
-          ( npm run lint:php ) > "$log_dir/php.log" 2>&1 &
-          pid_php=$!
-        fi
+        ( run_npm_workspaces lint:css ) > "$log_dir/css.log" 2>&1 &
+        pid_css=$!
+        ( run_npm_workspaces lint:js ) > "$log_dir/js.log" 2>&1 &
+        pid_js=$!
+        ( npm run lint:php ) > "$log_dir/php.log" 2>&1 &
+        pid_php=$!
 
         pid_build=""
         if [ "$BUILD" = "true" ]; then
-          if [ "$PM" = "yarn" ]; then
-            ( yarn workspaces run build ) > "$log_dir/build.log" 2>&1 &
-          else
-            ( npm run build --workspaces --if-present ) > "$log_dir/build.log" 2>&1 &
-          fi
+          ( npm run build --workspaces --if-present ) > "$log_dir/build.log" 2>&1 &
           pid_build=$!
         fi
 
@@ -272,21 +218,21 @@ runs:
         rc_php=0; wait "$pid_php" || rc_php=$?
         rc_build=0; [ -z "$pid_build" ] || wait "$pid_build" || rc_build=$?
 
-        echo "::group::Lint CSS ($PM)"
+        echo "::group::Lint CSS"
         cat "$log_dir/css.log"
         echo "::endgroup::"
         if [ "$rc_css" -ne 0 ]; then
           echo "::error::Lint CSS failed (exit $rc_css)"
         fi
 
-        echo "::group::Lint JS ($PM)"
+        echo "::group::Lint JS"
         cat "$log_dir/js.log"
         echo "::endgroup::"
         if [ "$rc_js" -ne 0 ]; then
           echo "::error::Lint JS failed (exit $rc_js)"
         fi
 
-        echo "::group::Lint PHP ($PM)"
+        echo "::group::Lint PHP"
         cat "$log_dir/php.log"
         echo "::endgroup::"
         if [ "$rc_php" -ne 0 ]; then
@@ -294,7 +240,7 @@ runs:
         fi
 
         if [ -n "$pid_build" ]; then
-          echo "::group::Build ($PM)"
+          echo "::group::Build"
           cat "$log_dir/build.log"
           echo "::endgroup::"
           if [ "$rc_build" -ne 0 ]; then
