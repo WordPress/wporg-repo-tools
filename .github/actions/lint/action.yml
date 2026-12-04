@@ -71,7 +71,7 @@ runs:
           done
         done < <(node -e '
           const ws = require( "./package.json" ).workspaces || [];
-          for ( const pattern of Array.isArray( ws ) ? ws : [] ) console.log( pattern );
+          for ( const pattern of Array.isArray( ws ) ? ws : ws.packages || [] ) console.log( pattern );
         ')
         {
           echo "paths<<EOF"
